@@ -276,27 +276,26 @@ template <typename... Args>
 class Signal {
 public:
     using Slot = std::function<void(Args...)>;
-    using ConnectionId = uint64_t;
 
-    ConnectionId connect(Slot slot);     // 返回用于断开的 id
-    void disconnect(ConnectionId id);
-    void disconnect_all();
+    void connect(Slot slot);             // 同生命周期的永久订阅
+    ScopedConnection connect_scoped(Slot slot);
     void emit(Args... args);
 
-    [[nodiscard]] std::size_t connection_count() const noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
 };
 ```
 
 ```cpp
 jtui::Signal<int, bool> sig;
-auto id = sig.connect([](int n, bool flag) {
+auto conn = sig.connect_scoped([](int n, bool flag) {
     std::cout << n << " " << flag << "\n";
 });
 sig.emit(42, true);
-sig.disconnect(id);
+conn.release();
 ```
 
-**生命周期注意**：没有自动 RAII 的 `ScopedConnection`。在长期存活的状态 Signal 上，lambda 捕获了 widget 裸指针，一旦 widget 销毁就会出现悬空指针。涉及 widget 状态交互时，更推荐 full-tree rebuild 模式 —— 讨论见 [`架构文档`](architecture.zh-CN.md)。
+同生命周期监听用 `connect()`；监听者可能早于 Signal 源销毁时，用 `connect_scoped()` 并保存返回的 `ScopedConnection`，句柄析构会自动安全反订阅。
 
 ### `Property<T>`
 

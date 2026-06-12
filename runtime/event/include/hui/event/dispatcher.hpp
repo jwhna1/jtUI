@@ -115,6 +115,24 @@ class EventDispatcher {
     // 后续 jtUI v0.3 候选: Widget 析构时通过 parent chain 找到 owner Window 主动
     // 调 invalidate, 取代每次事件 sanitize 的 O(n) 遍历。
     static void sanitize(EventState& state, Widget* root);
+
+    // v1.24 (2026-05-21): tree generation guard 防御"dispatch 中途 rebuild"导致的
+    // dangling path 访问。MSVC Debug build 把 free 后 vtable 填 0xDD 会立即 vcall
+    // crash；MinGW 上未定义行为可能"运气好"跑通但同样不安全。
+    //
+    // 背景: dispatch_event_along_path 的 path 在 capture/target/bubble 三 phase
+    // 之间任何 on_event 都可能触发业务侧 rebuild → Window::set_content → 老 path
+    // 内祖先 widget 的子链被 release_child 摘走 → bubble 阶段 ancestor->on_event
+    // 访问已被破坏的内部状态崩。
+    //
+    // 设计: 全局静态 generation counter, Window::set_content (以及任何"换树"操作)
+    // 调用 bump_tree_generation 把它 +1; dispatch_event_along_path 入口缓存当前
+    // 值, 每个 phase / 每次 on_event 后比对, 不一致立即中止后续 phase, 返回
+    // base.handled。
+    //
+    // O(1), 不引入 Widget* 反向链路, 跨编译器一致。
+    static void bump_tree_generation() noexcept;
+    [[nodiscard]] static std::uint64_t tree_generation() noexcept;
 };
 
 } // namespace hui

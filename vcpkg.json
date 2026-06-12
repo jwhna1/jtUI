@@ -1,0 +1,7 @@
+{
+  "name": "jtui",
+  "version-string": "1.0.1",
+  "description": "jtUI - A C++ desktop UI framework with Vue-like simplicity (no external vcpkg deps)",
+  "homepage": "https://jtai.cc",
+  "dependencies": []
+}

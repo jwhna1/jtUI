@@ -706,10 +706,10 @@ void replay_paint_commands(HDC hdc, const PaintContext& context, float scale, Re
         if (source_command.kind == DrawCommandKind::PushClip) {
             const DrawCommand scaled = scaled_command(source_command, scale);
             const RectF clipped = offset_rect(scaled.bounds, offset);
-            const D2D1_RECT_F d2d_clip = D2D1::RectF(
+            const D2D1_RECT_F pushed_clip = D2D1::RectF(
                 clipped.x, clipped.y,
                 clipped.x + clipped.width, clipped.y + clipped.height);
-            target->PushAxisAlignedClip(d2d_clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            target->PushAxisAlignedClip(pushed_clip, D2D1_ANTIALIAS_MODE_ALIASED);
             continue;
         }
         if (source_command.kind == DrawCommandKind::PopClip) {
@@ -1981,11 +1981,17 @@ bool register_window_class() {
             const PointF point = lparam_to_logical_point(*window, lparam);
             EventState state = load_event_state(*window);
             Widget* activation = nullptr;
+            // v1.24: 缓存 entry 时的 tree generation。dispatch_pointer_up 内部
+            // 派发 MouseUp 到 widget 可能触发业务侧 rebuild → set_content → bump
+            // generation。activation 是 dispatch_pointer_up 内 build_path 拿到的
+            // 旧 path.back() (hit widget)，rebuild 后已 dangling，不能再 deref。
+            const std::uint64_t gen_before = EventDispatcher::tree_generation();
             EventDispatcher::dispatch_pointer_up(WindowRuntimeAccess::content(*window).get(), point,
                                                  state, activation);
             save_event_state(*window, state);
 
-            if (activation != nullptr) {
+            if (activation != nullptr
+                && EventDispatcher::tree_generation() == gen_before) {
                 activate_widget(*window, activation, point);
             }
 
@@ -2388,6 +2394,12 @@ void Window::set_content(std::unique_ptr<Widget> root) {
         pending_destroy_.push_back(std::move(content_));
     }
     content_ = std::move(root);
+    // v1.24 (2026-05-21): bump tree generation —— 让正在 dispatch_event_along_path
+    // 走 capture/target/bubble 三 phase 的事件分发立刻中止后续 phase, 避免访问
+    // path 内 widget (子链已被 release_child 摘走 / 老树推到 pending_destroy_)
+    // 的内部状态。在 MSVC Debug build 下没这个 guard 必崩 0xC0000005 (vtable 被
+    // free 后填 0xDD); MinGW 行为未定义但通常运气好跑通, 也不安全。
+    EventDispatcher::bump_tree_generation();
 #if defined(_WIN32)
     WindowRuntimeAccess::hovered_widget(*this) = nullptr;
     WindowRuntimeAccess::pressed_widget(*this) = nullptr;

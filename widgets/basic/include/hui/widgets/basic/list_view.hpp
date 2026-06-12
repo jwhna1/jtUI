@@ -76,13 +76,11 @@ public:
 
     void set_model(IListModel* model) {
         if (model_ == model) return;
-        if (model_subscription_ != 0 && model_ != nullptr) {
-            model_->changed().disconnect(model_subscription_);
-            model_subscription_ = 0;
-        }
+        // 释放旧订阅；ScopedConnection 析构自动通过 alive_token 安全断开。
+        model_subscription_.release();
         model_ = model;
         if (model_ != nullptr) {
-            model_subscription_ = model_->changed().connect([this] { rebuild_items(); });
+            model_subscription_ = model_->changed().connect_scoped([this] { rebuild_items(); });
         }
         rebuild_items();
     }
@@ -151,11 +149,7 @@ public:
     // Paint 自身没东西画(item 是 children,paint_widget_tree 自动递归)。
     void paint(PaintContext& /*context*/) const override {}
 
-    ~ListView() override {
-        if (model_ != nullptr && model_subscription_ != 0) {
-            model_->changed().disconnect(model_subscription_);
-        }
-    }
+    // ScopedConnection 析构会自动 disconnect；不需手写 dtor。
 
 private:
     // 递归把 widget 及全部 children 的 frame 平移 (dx, dy)。arrange 用。
@@ -227,8 +221,8 @@ private:
         mark_dirty(DirtyFlags::Structure | DirtyFlags::Layout | DirtyFlags::Paint);
     }
 
-    IListModel* model_{nullptr};
-    std::size_t model_subscription_{0};
+    IListModel*       model_{nullptr};
+    ScopedConnection  model_subscription_{};
     ItemTemplate item_template_{};
     float item_height_{40.0F};
     float item_spacing_{0.0F};

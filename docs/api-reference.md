@@ -276,27 +276,26 @@ template <typename... Args>
 class Signal {
 public:
     using Slot = std::function<void(Args...)>;
-    using ConnectionId = uint64_t;
 
-    ConnectionId connect(Slot slot);     // returns id for disconnect
-    void disconnect(ConnectionId id);
-    void disconnect_all();
+    void connect(Slot slot);             // fire-and-forget subscription
+    ScopedConnection connect_scoped(Slot slot);
     void emit(Args... args);
 
-    [[nodiscard]] std::size_t connection_count() const noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
 };
 ```
 
 ```cpp
 jtui::Signal<int, bool> sig;
-auto id = sig.connect([](int n, bool flag) {
+auto conn = sig.connect_scoped([](int n, bool flag) {
     std::cout << n << " " << flag << "\n";
 });
 sig.emit(42, true);
-sig.disconnect(id);
+conn.release();
 ```
 
-**Lifetime caveat**: There is no automatic RAII `ScopedConnection`. Lambdas capturing widget raw pointers on long-lived state Signals will dangle if the widget is destroyed. For widget-state interaction prefer the full-tree rebuild pattern — see [`architecture.md`](architecture.md) for the discussion.
+Use `connect()` when the listener has the same lifetime as the signal source. Use `connect_scoped()` and store the returned `ScopedConnection` when the listener may be destroyed earlier than the source.
 
 ### `Property<T>`
 

@@ -1,6 +1,7 @@
 #include "hui/event/dispatcher.hpp"
 
 #include <algorithm>
+#include <atomic>
 
 #include "hui/object/widget.hpp"
 
@@ -8,6 +9,23 @@
 // 维护：jtai 团队（曾能混 <jwhna1@gmail.com>），创建于 2026-04-24
 
 namespace hui {
+
+namespace {
+
+// v1.24 (2026-05-21): 全局 tree generation counter。任何"换树"操作 (Window::
+// set_content) 调 bump 让 dispatch 中途立刻退出后续 phase, 避免访问被破坏的
+// path 内 widget。std::atomic 保 dispatcher 多窗口 / 多线程未来场景安全。
+std::atomic<std::uint64_t> g_tree_generation{0};
+
+}  // namespace
+
+void EventDispatcher::bump_tree_generation() noexcept {
+    g_tree_generation.fetch_add(1, std::memory_order_acq_rel);
+}
+
+std::uint64_t EventDispatcher::tree_generation() noexcept {
+    return g_tree_generation.load(std::memory_order_acquire);
+}
 
 namespace {
 
@@ -132,6 +150,16 @@ bool EventDispatcher::dispatch_event_along_path(const std::vector<Widget*>& path
 
     EventBase& base = event_base(event);
 
+    // v1.24: 入口缓存 tree_generation, 每个 phase + 每次 on_event 后比对。任何
+    // widget.on_event 内触发 Window::set_content (业务侧 rebuild) 都会让 generation
+    // 变化, 之后所有 path 内 Widget* 都是潜在 dangling (老子树被 release_child
+    // 摘走 / set_content 把老树推到 pending_destroy_ 析构队列), 立即退出后续
+    // phase 才安全。返回 base.handled 反映"事件被消费过, 只是中途树换了不再继续派发"。
+    const std::uint64_t entry_gen = g_tree_generation.load(std::memory_order_acquire);
+    auto tree_changed = [entry_gen]() noexcept {
+        return g_tree_generation.load(std::memory_order_acquire) != entry_gen;
+    };
+
     // Capture: root → target.parent（不含 target）
     base.phase = EventPhase::Capture;
     if (path.size() > 1) {
@@ -141,6 +169,9 @@ bool EventDispatcher::dispatch_event_along_path(const std::vector<Widget*>& path
                 continue;
             }
             node->on_event(event);
+            if (tree_changed()) {
+                return base.handled;
+            }
             if (base.handled) {
                 return true;
             }
@@ -151,6 +182,9 @@ bool EventDispatcher::dispatch_event_along_path(const std::vector<Widget*>& path
     base.phase = EventPhase::Target;
     if (Widget* target = path.back(); target != nullptr) {
         target->on_event(event);
+        if (tree_changed()) {
+            return base.handled;
+        }
         if (base.handled) {
             return true;
         }
@@ -165,6 +199,9 @@ bool EventDispatcher::dispatch_event_along_path(const std::vector<Widget*>& path
                 continue;
             }
             ancestor->on_event(event);
+            if (tree_changed()) {
+                return base.handled;
+            }
             if (base.handled) {
                 return true;
             }

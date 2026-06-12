@@ -18,6 +18,7 @@
 
 #include "hui/app/application.hpp"
 #include "hui/app/component_view.hpp"
+#include "hui/app/responsive.hpp"
 #include "hui/app/window.hpp"
 #include "hui/event/dispatcher.hpp"
 #include "hui/event/events.hpp"
@@ -27,6 +28,7 @@
 #include "hui/foundation/image_loader.hpp"
 #include "hui/foundation/pixel_buffer.hpp"
 #include "hui/foundation/result.hpp"
+#include "hui/foundation/unicode.hpp"
 #include "hui/object/dirty_flags.hpp"
 #include "hui/object/element.hpp"
 #include "hui/object/event.hpp"
@@ -100,6 +102,19 @@ using hui::AlphaMode;
 using hui::PixelBuffer;
 using hui::PixelFormat;
 
+// Unicode / 字符串编码（v1.0.1 框架级 UTF-8 契约）
+// 所有 jtUI API 吃 std::string 均按 UTF-8 处理，返回 std::string 均承诺 UTF-8。
+// 需要文件路径转换时走 utf8_to_path / path_to_utf8，不要隐式 fs::path(s) / .string()。
+using hui::u8;
+using hui::utf8_to_wide;
+using hui::wide_to_utf8;
+using hui::utf8_to_path;
+using hui::path_to_utf8;
+using hui::is_valid_utf8;
+using hui::detect_text_encoding;
+using hui::transcode_to_utf8;
+using hui::TextEncoding;
+
 // 事件 / dirty
 using hui::DirtyFlags;
 using hui::Event;
@@ -127,6 +142,7 @@ using hui::LatestValue;
 using hui::Property;
 using hui::RealtimeRingBuffer;
 using hui::RealtimeSource;
+using hui::ScopedConnection;
 using hui::Signal;
 
 // 渲染
@@ -142,6 +158,8 @@ using hui::Shortcut;
 using hui::ShortcutId;
 using hui::Window;
 using hui::WindowOptions;
+using hui::install_responsive_resize;
+using hui::install_responsive_layout;
 
 // basic widgets
 using hui::CodiconIcon;

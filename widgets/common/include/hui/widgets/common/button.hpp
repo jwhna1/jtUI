@@ -88,6 +88,14 @@ class Button : public Widget {
     void set_font_size(float size, bool bold = true) noexcept;
     void clear_font_size_override() noexcept;
 
+    // v1.21 (2026-05-20): 文本对齐 override，默认 Center。
+    // 业务侧场景：VSCode 风左对齐 nav row（leading_codicon + 左对齐 label），
+    // 之前文本永远居中导致 "icon 钉左 + 文字居中 + 右大片空白" 的拧巴布局。
+    // 注意：本字段只影响 text_rect 内的文字对齐方向，leading_icon / trailing_icon
+    // 仍钉左/右（这是 button 的对称视觉惯例，对齐方向不该改图标位置）。
+    void set_alignment(TextAlignment alignment) noexcept;
+    void clear_alignment_override() noexcept;
+
     // 流光边框 (border beam): 启用后边框上有一道亮色光带持续沿轮廓滚动一圈,
     // 适合 Hero CTA / 黑金按钮等强调场景。会让 button 持续保持 dirty,
     // 不要批量开 (开 1-2 个最佳; 多了 timer 永不停, 性能下降)。
@@ -155,6 +163,9 @@ class Button : public Widget {
     float font_size_{13.0F};
     bool font_bold_{true};
     bool font_size_overridden_{false};
+    // v1.21: 文本对齐 override（默认 Center，仅影响 text_rect 内字的对齐方向）
+    TextAlignment text_alignment_{TextAlignment::Center};
+    bool alignment_overridden_{false};
 };
 
 } // namespace hui

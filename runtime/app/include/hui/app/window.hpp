@@ -42,6 +42,11 @@ public:
 
     [[nodiscard]] class Application* application() const noexcept { return application_; }
 
+    // M1.15.2 (2026-05-18): 暴露 native window handle 给业务侧。Windows 上是 HWND，
+    // 业务侧用来当系统对话框（IFileOpenDialog / MessageBox 等）的 parent。不持有
+    // 所有权，框架 own 它，业务侧只读使用。nullptr 表示 Linux / 未创建。
+    [[nodiscard]] void* native_handle() const noexcept { return native_handle_; }
+
     // window 客户区尺寸变化(WM_SIZE / 最大化 / 拖动 resize handle)时 emit。
     // host 监听这个 signal 重新 build content tree(传新 size),让所有 widget
     // 按新窗口大小排版。Linux 没 GUI loop,这个 signal 不会触发。

@@ -1,0 +1,108 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 26,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "common",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CXX_STANDARD_REQUIRED": "ON"
+      }
+    },
+    {
+      "name": "windows-common",
+      "hidden": true,
+      "inherits": "common",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows"
+      }
+    },
+    {
+      "name": "windows-msvc-debug",
+      "inherits": "windows-common",
+      "displayName": "Windows MSVC + VS 2022 Debug (主线)",
+      "description": "主线开发 preset: Visual Studio 17 2022 generator + MSBuild + vcpkg auto-detect. 不依赖外部 ninja, 不需要预激活 MSVC 环境。直接在 PowerShell / cmd 跑 cmake --preset windows-msvc-debug 即可。",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "architecture": {
+        "value": "x64"
+      },
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug"
+      }
+    },
+    {
+      "name": "windows-msvc-release",
+      "inherits": "windows-common",
+      "displayName": "Windows MSVC + VS 2022 Release (发布)",
+      "description": "发布 preset: Visual Studio 17 2022 generator + MSBuild + vcpkg auto-detect。产出 Release 优化版本。",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "architecture": {
+        "value": "x64"
+      },
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Release"
+      }
+    },
+    {
+      "name": "linux-gcc-debug",
+      "inherits": "common",
+      "displayName": "Linux GCC + Ninja Debug (平台中立测试)",
+      "description": "Linux 原生工具链, 编平台中立 runtime + widgets + unit tests; runtime/app Linux 分支 Application::run() 立即 return 0 (无 GUI 后端)。",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "g++"
+      }
+    },
+    {
+      "name": "linux-mingw-cross",
+      "inherits": "common",
+      "displayName": "Linux → Windows MinGW 交叉编译 (CI / 快迭代)",
+      "description": "Linux 上用 mingw-w64-x86_64 toolchain 交叉编译产 Windows exe。日常开发快迭代用 (build-mingw)。最终 release 走 windows-msvc-release。",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-mingw",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchains/mingw-w64-x86_64.cmake"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "build-msvc-debug",
+      "configurePreset": "windows-msvc-debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "build-msvc-release",
+      "configurePreset": "windows-msvc-release",
+      "configuration": "Release"
+    },
+    {
+      "name": "build-linux-debug",
+      "configurePreset": "linux-gcc-debug"
+    },
+    {
+      "name": "build-mingw-cross",
+      "configurePreset": "linux-mingw-cross"
+    }
+  ]
+}

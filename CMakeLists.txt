@@ -1,4 +1,36 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.26)
+
+# ─── vcpkg toolchain 自动探测（必须在 project() 之前）────────────────────
+# 优先级: -DCMAKE_TOOLCHAIN_FILE → $VCPKG_ROOT → PATH 里的 vcpkg → 常见路径
+# jtUI 本身不依赖任何 vcpkg 包；保留自动探测是为了让使用 vcpkg toolchain
+# 的宿主项目可以复用同一套 CMake 入口。
+# 不设 toolchain 时仍可正常 build —— jtUI 不需要 vcpkg。
+if(NOT CMAKE_TOOLCHAIN_FILE OR CMAKE_TOOLCHAIN_FILE STREQUAL "")
+    set(_jtui_vcpkg_root "")
+    if(DEFINED ENV{VCPKG_ROOT} AND NOT "$ENV{VCPKG_ROOT}" STREQUAL "")
+        set(_jtui_vcpkg_root "$ENV{VCPKG_ROOT}")
+    endif()
+    if(NOT _jtui_vcpkg_root)
+        find_program(_jtui_vcpkg_exec NAMES vcpkg vcpkg.exe)
+        if(_jtui_vcpkg_exec)
+            get_filename_component(_jtui_vcpkg_root "${_jtui_vcpkg_exec}" DIRECTORY)
+        endif()
+    endif()
+    if(NOT _jtui_vcpkg_root)
+        foreach(_candidate "C:/vcpkg" "D:/vcpkg" "$ENV{USERPROFILE}/vcpkg" "$ENV{HOME}/vcpkg")
+            if(EXISTS "${_candidate}/scripts/buildsystems/vcpkg.cmake")
+                set(_jtui_vcpkg_root "${_candidate}")
+                break()
+            endif()
+        endforeach()
+    endif()
+    if(_jtui_vcpkg_root AND EXISTS "${_jtui_vcpkg_root}/scripts/buildsystems/vcpkg.cmake")
+        set(CMAKE_TOOLCHAIN_FILE
+            "${_jtui_vcpkg_root}/scripts/buildsystems/vcpkg.cmake"
+            CACHE FILEPATH "vcpkg toolchain file" FORCE)
+        message(STATUS "Auto-detected vcpkg: ${_jtui_vcpkg_root}")
+    endif()
+endif()
 
 project(
     jtUI

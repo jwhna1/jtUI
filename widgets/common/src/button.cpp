@@ -237,6 +237,21 @@ void Button::clear_font_size_override() noexcept {
     mark_dirty(DirtyFlags::Paint);
 }
 
+// v1.21: 文本对齐 override
+void Button::set_alignment(TextAlignment alignment) noexcept {
+    if (alignment_overridden_ && text_alignment_ == alignment) return;
+    text_alignment_ = alignment;
+    alignment_overridden_ = true;
+    mark_dirty(DirtyFlags::Paint);
+}
+
+void Button::clear_alignment_override() noexcept {
+    if (!alignment_overridden_) return;
+    alignment_overridden_ = false;
+    text_alignment_ = TextAlignment::Center;
+    mark_dirty(DirtyFlags::Paint);
+}
+
 void Button::set_border_beam(bool enabled) noexcept {
     if (border_beam_ == enabled) return;
     border_beam_ = enabled;
@@ -515,7 +530,7 @@ void Button::paint(PaintContext& context) const {
         const float text_right = frame().x + frame().width - sz.padding_x
                                - (has_trailing ? icon_col_w + sz.icon_gap : 0.0F);
         const RectF text_rect{text_left, frame().y, text_right - text_left, frame().height};
-        context.draw_text(text_rect, text_, pal.foreground, TextAlignment::Center, font_px, bold_txt);
+        context.draw_text(text_rect, text_, pal.foreground, text_alignment_, font_px, bold_txt);
     }
 }
 

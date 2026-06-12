@@ -18,4 +18,9 @@ hui_configure_target(hui_foundation)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     set_source_files_properties(src/image_loader.cpp PROPERTIES
         COMPILE_FLAGS "-Wno-unused-but-set-variable -Wno-unused-parameter -Wno-implicit-fallthrough -Wno-cast-qual -Wno-unused-function -Wno-shift-negative-value -Wno-misleading-indentation")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
+    # MSVC：stb_image.h 大量 inline 无引用静态函数 (C4505) + 移位带符号 (C4146)
+    # + 局部变量未使用 (C4189) + 切换枚举漏 case (C4061) 等，全是 third_party 无害告警。
+    set_source_files_properties(src/image_loader.cpp PROPERTIES
+        COMPILE_FLAGS "/wd4505 /wd4146 /wd4189 /wd4061 /wd4244 /wd4456 /wd4267")
 endif()

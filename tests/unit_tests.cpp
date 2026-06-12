@@ -174,7 +174,7 @@ void test_signal_connect_emit_disconnect() {
     int last_value = 0;
     int call_count = 0;
 
-    const auto id = signal.connect([&](int value) {
+    auto conn = signal.connect_scoped([&](int value) {
         last_value = value;
         ++call_count;
     });
@@ -183,7 +183,7 @@ void test_signal_connect_emit_disconnect() {
     EXPECT_EQ(call_count, 1);
     EXPECT_EQ(last_value, 42);
 
-    signal.disconnect(id);
+    conn.release();
     signal.emit(100);
     EXPECT_EQ(call_count, 1);
     EXPECT_EQ(last_value, 42);
@@ -395,7 +395,7 @@ void test_theme_swap_changes_background_and_emits_signal() {
 
     int emitted = 0;
     ThemeMode observed = ThemeMode::Light;
-    const auto id = Theme::on_changed().connect([&](ThemeMode mode) {
+    auto conn = Theme::on_changed().connect_scoped([&](ThemeMode mode) {
         ++emitted;
         observed = mode;
     });
@@ -416,7 +416,7 @@ void test_theme_swap_changes_background_and_emits_signal() {
     EXPECT_TRUE(Theme::mode() == ThemeMode::Light);
     EXPECT_EQ(emitted, 2);
 
-    Theme::on_changed().disconnect(id);
+    // ScopedConnection conn 出作用域时自动反订阅。
 }
 
 void test_theme_palette_green_500_matches_user_spec() {
@@ -620,11 +620,13 @@ void test_scroll_view_mouse_wheel_event_advances_offset() {
     // wheel down (delta = -1.0,wheel_step 默认 40)→ offset += 40
     EXPECT_TRUE(hui::EventDispatcher::dispatch_pointer_wheel(
         &root, hui::PointF{100.0F, 100.0F}, -1.0F));
+    sv->tick(1.0F);
     EXPECT_EQ(sv->scroll_offset().y, 40.0F);
 
     // wheel up
     EXPECT_TRUE(hui::EventDispatcher::dispatch_pointer_wheel(
         &root, hui::PointF{100.0F, 100.0F}, 0.5F));
+    sv->tick(1.0F);
     EXPECT_EQ(sv->scroll_offset().y, 20.0F);
 
     // 命中点不在 ScrollView 内 → 不消费
@@ -1128,6 +1130,11 @@ void test_realtime_canvas_bound_source_marks_paint_dirty_on_generation_change() 
 }
 
 void test_video_player_keeps_stable_texture_id_across_frames() {
+#if defined(_WIN32)
+    // Windows builds use the real Media Foundation backend, so a dummy path is not
+    // expected to open. The texture-id invariant is covered by the null backend.
+    return;
+#else
     hui::VideoPlayer player;
     const std::uint64_t initial_id = player.texture().id;
     EXPECT_TRUE(initial_id != 0U);
@@ -1150,6 +1157,7 @@ void test_video_player_keeps_stable_texture_id_across_frames() {
     // 重新 set_source 也复用同一 id
     EXPECT_TRUE(player.set_source("another_dummy_path"));
     EXPECT_EQ(player.texture().id, initial_id);
+#endif
 }
 
 void test_tabs_keyboard_left_right_home_end() {
