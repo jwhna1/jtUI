@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "hui/event/events.hpp"
@@ -96,6 +97,8 @@ class EventDispatcher {
     // unit (BMP 内中文/日文/韩文都是单 unit), 用这个版本派发给 focused widget.
     // 旧 char 重载内部直接 promote 到 char32_t 走同一条路径, 不破坏现有 ASCII 调用.
     static bool dispatch_text_input(EventState& state, char32_t code_point);
+    static bool dispatch_drop_files(Widget* root, PointF point,
+                                    std::vector<std::string> paths_utf8);
 
     // 从 widget 树里移除引用（当 content 替换或 widget 销毁时用）
     static void invalidate(EventState& state);

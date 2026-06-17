@@ -1,6 +1,8 @@
 #include "hui/app/application.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -33,9 +35,19 @@
 
 namespace hui {
 
+namespace {
+
+std::atomic<Application*> g_current_application {nullptr};
+
+}  // namespace
+
 struct WindowRuntimeAccess {
     static void*& native_handle(Window& window) {
         return window.native_handle_;
+    }
+
+    static void*& shadow_handle(Window& window) {
+        return window.shadow_handle_;
     }
 
     static std::unique_ptr<Widget>& content(Window& window) {
@@ -107,10 +119,13 @@ struct WindowRuntimeAccess {
 namespace {
 
 constexpr wchar_t kWindowClassName[] = L"jtUI.Window";
+constexpr wchar_t kShadowWindowClassName[] = L"jtUI.WindowShadow";
 constexpr UINT kAnimationTimerId = 1U;
 constexpr UINT kAnimationTimerIntervalMs = 16U;
 constexpr UINT kDeferredRepaintMessage = WM_APP + 1U;
 constexpr UINT kPendingCallbackMessage = WM_APP + 2U;
+constexpr float kWindowShadowPadding = 44.0F;
+constexpr float kWindowShadowCornerRadius = 10.0F;
 
 std::wstring utf8_to_wide(const std::string& text) {
     if (text.empty()) {
@@ -829,11 +844,14 @@ void replay_paint_commands(HDC hdc, const PaintContext& context, float scale, Re
             // 内部对 BMP 外的 emoji codepoint 自动 fallback 到 Segoe UI Emoji,
             // 不需要手动设 fallback 链。后期媒体宿主 / 富文本场景跨脚本混排同样
             // 自动走系统 fallback。
+            D2D1_DRAW_TEXT_OPTIONS options = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+            if (command.clip) {
+                options = static_cast<D2D1_DRAW_TEXT_OPTIONS>(
+                    options | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
             target->DrawText(
                 wide_text.c_str(), static_cast<UINT32>(wide_text.size()), fmt, d2d_rect,
-                brush,
-                static_cast<D2D1_DRAW_TEXT_OPTIONS>(
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
+                brush, options);
             break;
         }
         case DrawCommandKind::DrawTexture: {
@@ -1518,7 +1536,13 @@ bool has_dirty_widget_tree(const Widget& widget, DirtyFlags target) {
 bool dirty_bounds_widget_tree(const Widget& widget, DirtyFlags target, RectF& bounds) {
     bool found = false;
     if (has_dirty(widget.dirty_flags(), target)) {
-        bounds = widget.frame();
+        bounds = widget.effective_paint_bounds();
+        if ((target & DirtyFlags::Paint) != DirtyFlags::None) {
+            // D2D antialiasing, rounded corners and glyph edges can leave
+            // sub-pixel residue just outside the exact widget frame. Inflate
+            // paint damage a little so hover/press repaint clears old edges.
+            bounds = inflated_rect(bounds, 2.0F);
+        }
         found = true;
     }
 
@@ -1694,6 +1718,251 @@ void activate_widget(Window& window, Widget* widget, PointF point) {
     // 再遍历一次脏树只会多花时间。
 }
 
+float rounded_rect_signed_distance(float x,
+                                   float y,
+                                   float left,
+                                   float top,
+                                   float right,
+                                   float bottom,
+                                   float radius) {
+    const float half_w = (right - left) * 0.5F;
+    const float half_h = (bottom - top) * 0.5F;
+    const float cx = left + half_w;
+    const float cy = top + half_h;
+    const float rx = std::max(0.0F, half_w - radius);
+    const float ry = std::max(0.0F, half_h - radius);
+    const float qx = std::fabs(x - cx) - rx;
+    const float qy = std::fabs(y - cy) - ry;
+    const float ox = std::max(qx, 0.0F);
+    const float oy = std::max(qy, 0.0F);
+    return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0F) - radius;
+}
+
+float shadow_layer_alpha(float signed_distance, float blur_radius, float max_alpha) {
+    if (signed_distance <= 0.0F || signed_distance >= blur_radius || blur_radius <= 0.0F) {
+        return 0.0F;
+    }
+    const float t = 1.0F - signed_distance / blur_radius;
+    return max_alpha * t * t;
+}
+
+bool register_shadow_window_class() {
+    static bool registered = false;
+    if (registered) {
+        return true;
+    }
+
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = [](HWND hwnd, UINT message, WPARAM wparam,
+                                  LPARAM lparam) -> LRESULT {
+        switch (message) {
+        case WM_NCHITTEST:
+            return HTTRANSPARENT;
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        default:
+            return DefWindowProcW(hwnd, message, wparam, lparam);
+        }
+    };
+    window_class.hInstance = GetModuleHandleW(nullptr);
+    window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    window_class.hbrBackground = nullptr;
+    window_class.lpszClassName = kShadowWindowClassName;
+
+    const ATOM atom = RegisterClassExW(&window_class);
+    if (atom == 0) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_CLASS_ALREADY_EXISTS) {
+            return false;
+        }
+    }
+
+    registered = true;
+    return true;
+}
+
+HWND ensure_shadow_window(Window& window) {
+    HWND shadow = reinterpret_cast<HWND>(WindowRuntimeAccess::shadow_handle(window));
+    if (shadow != nullptr && IsWindow(shadow) != FALSE) {
+        return shadow;
+    }
+    if (!register_shadow_window_class()) {
+        return nullptr;
+    }
+
+    shadow = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+                                 WS_EX_TOOLWINDOW,
+                             kShadowWindowClassName, L"", WS_POPUP, 0, 0, 1, 1,
+                             nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    WindowRuntimeAccess::shadow_handle(window) = shadow;
+    return shadow;
+}
+
+void destroy_shadow_window(Window& window) {
+    HWND shadow = reinterpret_cast<HWND>(WindowRuntimeAccess::shadow_handle(window));
+    if (shadow != nullptr && IsWindow(shadow) != FALSE) {
+        DestroyWindow(shadow);
+    }
+    WindowRuntimeAccess::shadow_handle(window) = nullptr;
+}
+
+void hide_shadow_window(Window& window) {
+    HWND shadow = reinterpret_cast<HWND>(WindowRuntimeAccess::shadow_handle(window));
+    if (shadow != nullptr && IsWindow(shadow) != FALSE) {
+        ShowWindow(shadow, SW_HIDE);
+    }
+}
+
+bool render_shadow_window(HWND shadow,
+                          int left,
+                          int top,
+                          int width,
+                          int height,
+                          int content_width,
+                          int content_height,
+                          int padding,
+                          float dpi_scale) {
+    if (shadow == nullptr || width <= 0 || height <= 0 ||
+        content_width <= 0 || content_height <= 0 || padding <= 0) {
+        return false;
+    }
+
+    HDC screen_dc = GetDC(nullptr);
+    if (screen_dc == nullptr) {
+        return false;
+    }
+
+    BITMAPINFO bitmap_info{};
+    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap_info.bmiHeader.biWidth = width;
+    bitmap_info.bmiHeader.biHeight = -height;
+    bitmap_info.bmiHeader.biPlanes = 1;
+    bitmap_info.bmiHeader.biBitCount = 32;
+    bitmap_info.bmiHeader.biCompression = BI_RGB;
+
+    void* raw_bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(screen_dc, &bitmap_info, DIB_RGB_COLORS,
+                                      &raw_bits, nullptr, 0);
+    if (bitmap == nullptr || raw_bits == nullptr) {
+        if (bitmap != nullptr) {
+            DeleteObject(bitmap);
+        }
+        ReleaseDC(nullptr, screen_dc);
+        return false;
+    }
+
+    auto* pixels = static_cast<std::uint32_t*>(raw_bits);
+    const float pad = static_cast<float>(padding);
+    const float radius = std::max(1.0F, kWindowShadowCornerRadius * normalize_scale(dpi_scale));
+    const float blur = std::max(1.0F, pad - 2.0F);
+    const float content_left = pad;
+    const float content_top = pad;
+    const float content_right = content_left + static_cast<float>(content_width);
+    const float content_bottom = content_top + static_cast<float>(content_height);
+
+    for (int y = 0; y < height; ++y) {
+        const float py = static_cast<float>(y) + 0.5F;
+        for (int x = 0; x < width; ++x) {
+            const float px = static_cast<float>(x) + 0.5F;
+            const float content_sdf = rounded_rect_signed_distance(
+                px, py, content_left, content_top, content_right, content_bottom, radius);
+            if (content_sdf <= 0.0F) {
+                pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                       static_cast<std::size_t>(x)] = 0U;
+                continue;
+            }
+
+            const float near_shadow = shadow_layer_alpha(content_sdf, blur * 0.48F, 22.0F);
+            const float soft_shadow = shadow_layer_alpha(content_sdf, blur, 24.0F);
+            const int alpha = std::clamp(round_to_int(near_shadow + soft_shadow), 0, 42);
+            pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                   static_cast<std::size_t>(x)] =
+                static_cast<std::uint32_t>(alpha) << 24U;
+        }
+    }
+
+    HDC memory_dc = CreateCompatibleDC(screen_dc);
+    if (memory_dc == nullptr) {
+        DeleteObject(bitmap);
+        ReleaseDC(nullptr, screen_dc);
+        return false;
+    }
+
+    HGDIOBJ old_bitmap = SelectObject(memory_dc, bitmap);
+    POINT dst{left, top};
+    POINT src{0, 0};
+    SIZE size{width, height};
+    BLENDFUNCTION blend{};
+    blend.BlendOp = AC_SRC_OVER;
+    blend.SourceConstantAlpha = 255U;
+    blend.AlphaFormat = AC_SRC_ALPHA;
+
+    const BOOL updated = UpdateLayeredWindow(shadow, screen_dc, &dst, &size,
+                                             memory_dc, &src, 0, &blend, ULW_ALPHA);
+
+    SelectObject(memory_dc, old_bitmap);
+    DeleteDC(memory_dc);
+    DeleteObject(bitmap);
+    ReleaseDC(nullptr, screen_dc);
+    return updated != FALSE;
+}
+
+void update_shadow_window(Window& window) {
+    HWND handle = reinterpret_cast<HWND>(WindowRuntimeAccess::native_handle(window));
+    if (handle == nullptr || window.options().frameless == false) {
+        destroy_shadow_window(window);
+        return;
+    }
+
+    if (!window.visible() || IsWindowVisible(handle) == FALSE ||
+        IsIconic(handle) != FALSE || IsZoomed(handle) != FALSE) {
+        hide_shadow_window(window);
+        return;
+    }
+
+    RECT window_rect{};
+    if (GetWindowRect(handle, &window_rect) == FALSE) {
+        hide_shadow_window(window);
+        return;
+    }
+    const int content_width = window_rect.right - window_rect.left;
+    const int content_height = window_rect.bottom - window_rect.top;
+    if (content_width <= 0 || content_height <= 0) {
+        hide_shadow_window(window);
+        return;
+    }
+
+    HWND shadow = ensure_shadow_window(window);
+    if (shadow == nullptr) {
+        return;
+    }
+
+    const float dpi_scale = normalize_scale(WindowRuntimeAccess::dpi_scale(window));
+    const int padding = std::max(26, static_cast<int>(scale_to_long(kWindowShadowPadding, dpi_scale)));
+    const int shadow_left = window_rect.left - padding;
+    const int shadow_top = window_rect.top - padding;
+    const int shadow_width = content_width + padding * 2;
+    const int shadow_height = content_height + padding * 2;
+
+    RECT shadow_rect{};
+    const bool size_changed =
+        GetWindowRect(shadow, &shadow_rect) == FALSE ||
+        (shadow_rect.right - shadow_rect.left) != shadow_width ||
+        (shadow_rect.bottom - shadow_rect.top) != shadow_height;
+
+    if (size_changed) {
+        if (!render_shadow_window(shadow, shadow_left, shadow_top, shadow_width,
+                                  shadow_height, content_width, content_height,
+                                  padding, dpi_scale)) {
+            return;
+        }
+    }
+
+    SetWindowPos(shadow, handle, shadow_left, shadow_top, shadow_width, shadow_height,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
 bool register_window_class() {
     static bool registered = false;
     if (registered) {
@@ -1743,6 +2012,13 @@ bool register_window_class() {
         case WM_NCACTIVATE:
             if (window != nullptr && window->options().frameless) {
                 return TRUE;
+            }
+            break;
+        case WM_ACTIVATE:
+        case WM_SHOWWINDOW:
+        case WM_WINDOWPOSCHANGED:
+            if (window != nullptr && window->options().frameless) {
+                update_shadow_window(*window);
             }
             break;
         case WM_NCHITTEST: {
@@ -1850,8 +2126,9 @@ bool register_window_class() {
                 }
                 // DragQueryFileW 第 4 参 cch 包含 null 结尾, 实际写入 len 个 wchar
                 // (不含 null), buffer 需要 len+1 cch。
-                std::wstring wide(static_cast<std::size_t>(len), L'\0');
+                std::wstring wide(static_cast<std::size_t>(len) + 1U, L'\0');
                 DragQueryFileW(hdrop, i, wide.data(), len + 1U);
+                wide.resize(static_cast<std::size_t>(len));
                 std::string utf8 = wide_to_utf8(wide);
                 if (!utf8.empty()) {
                     paths.push_back(std::move(utf8));
@@ -1864,8 +2141,15 @@ bool register_window_class() {
                     PointF{static_cast<float>(drop_pt.x),
                             static_cast<float>(drop_pt.y)},
                     WindowRuntimeAccess::dpi_scale(*window));
-                window->application()->invoke_files_dropped(logical,
-                                                              std::move(paths));
+                bool consumed = false;
+                if (WindowRuntimeAccess::content(*window) != nullptr) {
+                    consumed = EventDispatcher::dispatch_drop_files(
+                        WindowRuntimeAccess::content(*window).get(), logical, paths);
+                }
+                if (!consumed) {
+                    window->application()->invoke_files_dropped(logical,
+                                                                  std::move(paths));
+                }
                 // 业务可能在 callback 里改 widget tree (rebuild_input_card),
                 // 触发一次 paint 让结果立刻可见。
                 if (WindowRuntimeAccess::content(*window) != nullptr) {
@@ -2115,12 +2399,12 @@ bool register_window_class() {
             if (window != nullptr) {
                 EventState state = load_event_state(*window);
                 if (state.focused != nullptr) {
-                    const auto frame = state.focused->frame();
+                    const auto caret = state.focused->ime_caret_position();
                     const float scale = WindowRuntimeAccess::dpi_scale(*window);
                     // 逻辑坐标 → 设备坐标 (Win32 Imm API 用 client 区设备像素)
                     POINT anchor{
-                        static_cast<LONG>(frame.x * scale),
-                        static_cast<LONG>((frame.y + frame.height) * scale),
+                        static_cast<LONG>(caret.x * scale),
+                        static_cast<LONG>(caret.y * scale),
                     };
                     HIMC himc = ImmGetContext(hwnd);
                     if (himc != nullptr) {
@@ -2195,12 +2479,19 @@ bool register_window_class() {
                     return 0;
                 }
                 EventState state = load_event_state(*window);
-                // VK_TAB 走焦点循环；shift 决定方向。Tab 不传给 widget——v1 简化，
-                // TextInput 等不期望吃 Tab 当字符。如果未来要让 widget 自己消费 Tab，
-                // 加 Widget::wants_tab() 之类 hook。
+                // VK_TAB 默认走焦点循环；终端、多行编辑器等 focused widget 可通过
+                // wants_tab() 接管，让 Tab 进入 dispatch_key_down。
                 constexpr std::int32_t vk_tab = 0x09;
                 if (wparam == vk_tab) {
                     Widget* root_widget = WindowRuntimeAccess::content(*window).get();
+                    if (state.focused != nullptr && state.focused->wants_tab()) {
+                        if (EventDispatcher::dispatch_key_down(
+                                state, static_cast<std::int32_t>(wparam),
+                                shift, ctrl, alt)) {
+                            repaint_dirty_window_now(*window, FALSE, /*defer_large=*/false);
+                        }
+                        return 0;
+                    }
                     if (EventDispatcher::advance_focus(state, root_widget, /*reverse=*/shift)) {
                         save_event_state(*window, state);
                         repaint_dirty_window_now(*window, FALSE, /*defer_large=*/false);
@@ -2250,6 +2541,9 @@ bool register_window_class() {
                                  suggested_rect->bottom - suggested_rect->top,
                                  SWP_NOZORDER | SWP_NOACTIVATE);
                 }
+                if (window->options().frameless) {
+                    update_shadow_window(*window);
+                }
                 invalidate_window(*window, FALSE);
                 return 0;
             }
@@ -2267,21 +2561,46 @@ bool register_window_class() {
                     // Application::post 排到帧间隙(避免在 WM_SIZE 栈里析构 widget)。
                     window->on_resized().emit(SizeF{new_w, new_h});
                 }
+                if (window->options().frameless) {
+                    update_shadow_window(*window);
+                }
                 invalidate_window(*window, FALSE);
             } else {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         case WM_CLOSE:
+            if (window != nullptr && !window->consume_force_close()) {
+                const auto& handler = window->close_handler();
+                if (handler && !handler()) {
+                    return 0;
+                }
+            }
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
             if (window != nullptr) {
                 stop_animation_timer(*window);
+                destroy_shadow_window(*window);
                 release_back_buffer(*window);
                 WindowRuntimeAccess::native_handle(*window) = nullptr;
             }
-            PostQuitMessage(0);
+            if (window == nullptr || window->application() == nullptr) {
+                PostQuitMessage(0);
+                return 0;
+            }
+            {
+                bool any_alive = false;
+                for (const auto& owned : window->application()->windows()) {
+                    if (owned && owned->native_handle() != nullptr) {
+                        any_alive = true;
+                        break;
+                    }
+                }
+                if (!any_alive) {
+                    PostQuitMessage(0);
+                }
+            }
             return 0;
         default:
             break;
@@ -2322,21 +2641,19 @@ DWORD compute_window_style(const WindowOptions& options) {
 }
 
 void suppress_native_frame(HWND handle) {
-    // v1.1 (2026-04-27): 让 frameless 窗口获得 DWM 原生外阴影 + 圆角. 让窗口
-    // 与桌面有视觉分离感 (与 qml 主壳 / 现代 Windows 应用一致)。
+    // v1.1 (2026-04-27): 让 frameless 窗口交给自绘标题栏,同时避免系统 frame
+    // 像素侵入 client 区。
     //
     // 关键技术点:
-    //   1. DwmExtendFrameIntoClientArea(MARGINS{0,0,0,1}): 让 DWM 把 client
-    //      区域延伸 1px 到原生 frame 之内, 触发 DWM 在 client 之外画 frame
-    //      shadow / 圆角。0/0/0/1 是最小值 (只在底部延伸 1px), 用户视觉感知
-    //      不到这 1px 的延伸但能拿到完整 shadow。
+    //   1. DwmExtendFrameIntoClientArea(MARGINS{0,0,0,0}): 不把 DWM glass frame
+    //      延伸进 client 区。旧版 bottom=1 能触发原生投影,但也会在深色 UI
+    //      hover 局部重绘后暴露底部灰线。四边柔和投影改由 shadow helper
+    //      layered window 绘制。
     //   2. NCRENDERING_POLICY 保持默认 (USEWINDOWSTYLE), 不再 DWMNCRP_DISABLED:
-    //      之前禁了 NC 渲染 → DWM 不画 shadow。WM_NCPAINT 在 wnd_proc 里
-    //      return 0 已经屏蔽 native caption / 边框文字, NC rendering 只剩 DWM
-    //      shadow 部分。
+    //      WM_NCPAINT 在 wnd_proc 里 return 0 已经屏蔽 native caption / 边框文字。
     //   3. NCCALCSIZE return 0 (wnd_proc 已有), 让 client 占满窗口, frameless
     //      视觉不变。
-    const MARGINS shadow_margins{0, 0, 0, 1};
+    const MARGINS shadow_margins{0, 0, 0, 0};
     DwmExtendFrameIntoClientArea(handle, &shadow_margins);
 
     SetWindowPos(handle, nullptr, 0, 0, 0, 0,
@@ -2380,6 +2697,9 @@ void Window::set_visible(bool visible) noexcept {
 #if defined(_WIN32)
     if (native_handle_ != nullptr) {
         ShowWindow(reinterpret_cast<HWND>(native_handle_), visible_ ? SW_SHOW : SW_HIDE);
+        if (options_.frameless) {
+            update_shadow_window(*this);
+        }
     }
 #endif
 }
@@ -2405,6 +2725,47 @@ void Window::set_content(std::unique_ptr<Widget> root) {
     WindowRuntimeAccess::pressed_widget(*this) = nullptr;
     WindowRuntimeAccess::focused_widget(*this) = nullptr;
     invalidate_window(*this, TRUE);
+#endif
+}
+
+void Window::set_focused_widget(Widget* widget) noexcept {
+#if defined(_WIN32)
+    EventState state = load_event_state(*this);
+    EventDispatcher::set_focus(state, widget);
+    save_event_state(*this, state);
+#else
+    if (focused_widget_ != nullptr && focused_widget_ != widget) {
+        focused_widget_->set_focused(false);
+    }
+    focused_widget_ = widget;
+    if (focused_widget_ != nullptr) {
+        focused_widget_->set_focused(true);
+    }
+#endif
+}
+
+void Window::reset_pointer_state(bool safe_to_deref) noexcept {
+    if (safe_to_deref) {
+        if (hovered_widget_ != nullptr) {
+            hovered_widget_->set_hovered(false);
+        }
+        if (pressed_widget_ != nullptr) {
+            pressed_widget_->set_pressed(false);
+        }
+        if (focused_widget_ != nullptr) {
+            focused_widget_->set_focused(false);
+        }
+    }
+    hovered_widget_ = nullptr;
+    pressed_widget_ = nullptr;
+    focused_widget_ = nullptr;
+#if defined(_WIN32)
+    if (native_handle_ != nullptr) {
+        HWND hwnd = reinterpret_cast<HWND>(native_handle_);
+        if (GetCapture() == hwnd) {
+            ReleaseCapture();
+        }
+    }
 #endif
 }
 
@@ -2480,6 +2841,29 @@ float Application::measure_text_width(const std::string& utf8, float font_size, 
     layout->Release();
     return metrics.widthIncludingTrailingWhitespace;
 }
+
+float Application::measure_text_width(const std::string& utf8,
+                                      const std::string& font_family,
+                                      float font_size,
+                                      bool bold) {
+    if (utf8.empty() || font_size <= 0.0F) return 0.0F;
+    DirectTextSession& session = direct_text_session();
+    if (!session.ok()) return 0.0F;
+    IDWriteTextFormat* format =
+        session.text_format(font_size, bold, TextAlignment::Leading, font_family);
+    if (format == nullptr) return 0.0F;
+    const std::wstring wide = utf8_to_wide(utf8);
+    if (wide.empty()) return 0.0F;
+    IDWriteTextLayout* layout = nullptr;
+    const HRESULT hr = session.dwrite_factory()->CreateTextLayout(
+        wide.c_str(), static_cast<UINT32>(wide.size()),
+        format, /*maxWidth=*/100000.0F, /*maxHeight=*/100000.0F, &layout);
+    if (FAILED(hr) || layout == nullptr) return 0.0F;
+    DWRITE_TEXT_METRICS metrics{};
+    layout->GetMetrics(&metrics);
+    layout->Release();
+    return metrics.widthIncludingTrailingWhitespace;
+}
 #else
 // Linux / 非 Win32: 没有 DirectWrite, 用启发式估算让上层布局逻辑能跑。
 // 宽度按 0.6 倍 font_size * 字符数估算 (CJK 全角字符不准, 但 Linux 只用于
@@ -2491,6 +2875,13 @@ float Application::measure_line_height(float font_size, bool /*bold*/) {
 float Application::measure_text_width(const std::string& utf8, float font_size, bool /*bold*/) {
     if (utf8.empty() || font_size <= 0.0F) return 0.0F;
     return font_size * 0.6F * static_cast<float>(utf8.size());
+}
+
+float Application::measure_text_width(const std::string& utf8,
+                                      const std::string& /*font_family*/,
+                                      float font_size,
+                                      bool bold) {
+    return measure_text_width(utf8, font_size, bold);
 }
 #endif
 
@@ -2568,11 +2959,22 @@ bool Application::try_dispatch_modal_outside_press(PointF point) {
     return any_triggered;
 }
 
+Application::Application() {
+    Application* expected = nullptr;
+    g_current_application.compare_exchange_strong(expected, this, std::memory_order_acq_rel);
+}
+
 Application::~Application() {
     // 等所有 run_async worker 退出 — worker 内部 *this 还会被访问(post + release)。
     // 不等就 UAF:Application 死后 worker 完成时访问 self → 段错误。
     std::unique_lock<std::mutex> lk(worker_done_mu_);
     worker_done_cv_.wait(lk, [this] { return in_flight_workers_.load() == 0; });
+    Application* expected = this;
+    g_current_application.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+}
+
+Application* Application::instance() noexcept {
+    return g_current_application.load(std::memory_order_acquire);
 }
 
 void Application::register_async_worker() {
@@ -2741,7 +3143,7 @@ int Application::run() {
         // 用户体验差。改为创建后用 monitor 工作区 (rcWork 不含任务栏) 居中放置。
         // 不直接在 CreateWindowExW 传定位坐标, 因为高 DPI 情况下 size 在创建后
         // 才被 WM_DPICHANGED 校正; 创建后用 GetWindowRect 拿真实尺寸再算居中更稳。
-        {
+        if (window->options_.center_on_screen) {
             HMONITOR monitor = MonitorFromWindow(handle, MONITOR_DEFAULTTOPRIMARY);
             MONITORINFO mi{};
             mi.cbSize = sizeof(mi);
@@ -2762,6 +3164,9 @@ int Application::run() {
 
         ensure_animation_timer(*window);
         ShowWindow(handle, window->visible_ ? SW_SHOW : SW_HIDE);
+        if (window->options_.frameless) {
+            update_shadow_window(*window);
+        }
         UpdateWindow(handle);
     }
 
@@ -2778,6 +3183,14 @@ int Application::run() {
     return static_cast<int>(message.wParam);
 #else
     return 0;
+#endif
+}
+
+void Window::request_close() noexcept {
+#if defined(_WIN32)
+    if (native_handle_ != nullptr) {
+        PostMessageW(static_cast<HWND>(native_handle_), WM_CLOSE, 0, 0);
+    }
 #endif
 }
 

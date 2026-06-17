@@ -12,7 +12,7 @@ Pure C++20. Real frames. No Electron. No JS bridge.
 [![CMake](https://img.shields.io/badge/CMake-3.25%2B-064F8C.svg?style=flat-square&logo=cmake&logoColor=white)](https://cmake.org)
 [![Build: MSVC | MinGW | Clang](https://img.shields.io/badge/Build-MSVC%20%7C%20MinGW%20%7C%20Clang-success.svg?style=flat-square)](#build)
 [![Status: pre-release](https://img.shields.io/badge/Status-pre--release-FB923C.svg?style=flat-square)](#project-status)
-[![Version: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-1F2937.svg?style=flat-square)](#)
+[![Version: v1.0.2](https://img.shields.io/badge/Release-v1.0.2-1F2937.svg?style=flat-square)](#)
 
 [Website](https://jtai.cc) · [简体中文](README.zh-CN.md) · [Getting Started](docs/getting-started.md) · [API Reference](docs/api-reference.md) · [Architecture](docs/architecture.md) · [Porting](platform/PORTING.md)
 
@@ -345,7 +345,7 @@ Released under the [MIT License](LICENSE). Commercial use is welcome — fork fr
 
 ## Credits
 
-- **jtai team**, led by Zeng Nenghun&Tang XianSheng (https://jtai.cc) (`jwhna1@gmail.com&tang@lhht.cc`). The project started March 2025 with the explicit goal of bringing Vue-like ergonomics to native C++ desktop development.
+- **jtai team**, led by Zeng Nenghun (`jwhna1@gmail.com`). The project started March 2025 with the explicit goal of bringing Vue-like ergonomics to native C++ desktop development.
 - **Icons**: [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) (MIT) — 649 named glyphs embedded into the binary, loaded via `IDWriteFactory5` custom font collection.
 
 ## Contributing

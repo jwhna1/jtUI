@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "hui/foundation/geometry.hpp"
 #include "hui/object/element.hpp"
@@ -125,6 +126,11 @@ class Widget : public Element {
         return visible() && frame().contains(point);
     }
 
+    [[nodiscard]] virtual PointF ime_caret_position() const {
+        const auto f = frame();
+        return PointF{f.x, f.y + f.height};
+    }
+
     // 容器是否对子树做"绘制裁切"。true 时 paint_widget_tree 把 clip 与自己 frame
     // 取交集再传给 children,让超出自己边界的 child paint 命令被跳过(整个 child
     // 不在 viewport 内时直接 skip;部分超出时 child 仍 paint 整体,边缘像素可能
@@ -166,11 +172,19 @@ class Widget : public Element {
         return false;
     }
 
+    [[nodiscard]] virtual bool wants_tab() const noexcept {
+        return false;
+    }
+
     virtual bool on_text_input(char) {
         return false;
     }
 
     virtual bool on_key_down(std::int32_t) {
+        return false;
+    }
+
+    virtual bool on_drop_files(const std::vector<std::string>&, PointF) {
         return false;
     }
 
@@ -230,6 +244,13 @@ class Widget : public Element {
                 return consumed;
             }
             return false;
+        }
+        if (auto* drop = std::get_if<DropFilesEvent>(&ev)) {
+            const bool consumed = on_drop_files(drop->paths_utf8, drop->position);
+            if (consumed) {
+                base.handled = true;
+            }
+            return consumed;
         }
         return false;
     }

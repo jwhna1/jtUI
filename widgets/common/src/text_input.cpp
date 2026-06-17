@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hui/app/application.hpp"  // v1.10 (2026-04-29): Application::measure_text_width 真实字宽测量
@@ -115,6 +116,10 @@ constexpr std::int32_t kVkDelete = 0x2E;
 // 共享符号, forward decl + 后置 definition 配对生效。
 bool ti_clipboard_set(const std::string& utf8);
 std::string ti_clipboard_get();
+bool write_clipboard_text(const std::string& utf8);
+
+TextInput::ClipboardWriter g_clipboard_writer {};
+TextInput::RightClickHandler g_right_click_handler {};
 
 // v1.2 (2026-04-28): UTF-8 codepoint 边界辅助。
 // 旧版 backspace / delete / Left / Right 按 1 字节挪光标 / 删除, 中文 (3 字节) /
@@ -261,6 +266,21 @@ bool TextInput::on_key_down(std::int32_t key_code) {
     return handle_key_down(key_code, /*shift=*/false, /*ctrl=*/false);
 }
 
+void TextInput::set_clipboard_writer(ClipboardWriter writer) {
+    g_clipboard_writer = std::move(writer);
+}
+
+void TextInput::set_right_click_handler(RightClickHandler handler) {
+    g_right_click_handler = std::move(handler);
+}
+
+std::string TextInput::selected_text() const {
+    if (!has_selection()) return {};
+    const std::size_t lo = selection_min();
+    const std::size_t hi = selection_max();
+    return text().substr(lo, hi - lo);
+}
+
 bool TextInput::on_event(Event& ev) {
     EventBase& base = event_base(ev);
     if (base.phase != EventPhase::Target) {
@@ -273,6 +293,11 @@ bool TextInput::on_event(Event& ev) {
         switch (mouse->kind) {
         case EventKind::MouseDown: {
             if (mouse->button == MouseButton::Right) {
+                if (g_right_click_handler) {
+                    g_right_click_handler(*this, mouse->position);
+                    base.handled = true;
+                    return true;
+                }
                 // 右键: toggle 菜单
                 ctx_menu_open_ = !ctx_menu_open_;
                 ctx_menu_anchor_ = mouse->position;
@@ -290,16 +315,16 @@ bool TextInput::on_event(Event& ev) {
                     // 命中菜单 — 按 x 落入哪一列决定动作 (3 列: 复制/剪切/粘贴)
                     const float col_w = menu.width / 3.0F;
                     const int col = static_cast<int>((mouse->position.x - menu.x) / col_w);
-                    if (col == 0 && has_selection()) {
+                    if (col == 0 && has_selection() && !password_) {
                         // 复制
                         const auto lo = selection_min();
                         const auto hi = selection_max();
-                        ti_clipboard_set(text().substr(lo, hi - lo));
-                    } else if (col == 1 && has_selection()) {
+                        write_clipboard_text(text().substr(lo, hi - lo));
+                    } else if (col == 1 && has_selection() && !password_) {
                         // 剪切
                         const auto lo = selection_min();
                         const auto hi = selection_max();
-                        ti_clipboard_set(text().substr(lo, hi - lo));
+                        write_clipboard_text(text().substr(lo, hi - lo));
                         delete_selection();
                     } else if (col == 2) {
                         // 粘贴
@@ -423,6 +448,16 @@ void TextInput::insert_char_at_cursor(char value) {
     replace_text(std::move(next), cursor_pos_ + 1U);
 }
 
+void TextInput::insert_bytes_at_cursor(const std::string& utf8) {
+    if (utf8.empty()) return;
+    if (has_selection()) {
+        delete_selection();
+    }
+    std::string next = text();
+    next.insert(cursor_pos_, utf8);
+    replace_text(std::move(next), cursor_pos_ + utf8.size());
+}
+
 void TextInput::insert_codepoint_at_cursor(char32_t cp) {
     if (has_selection()) {
         delete_selection();
@@ -544,6 +579,14 @@ std::string ti_clipboard_get() {
 bool ti_clipboard_set(const std::string&) { return false; }
 std::string ti_clipboard_get() { return {}; }
 #endif
+
+bool write_clipboard_text(const std::string& utf8) {
+    if (g_clipboard_writer) {
+        g_clipboard_writer(utf8);
+        return true;
+    }
+    return ti_clipboard_set(utf8);
+}
 }  // namespace
 
 std::size_t TextInput::byte_pos_from_x(float widget_x) const {
@@ -672,17 +715,19 @@ bool TextInput::handle_key_down(std::int32_t key_code, bool shift, bool ctrl) {
         case 'C':
         case 'c': {
             if (!has_selection()) return false;
+            if (password_) return true;
             const std::size_t lo = selection_min();
             const std::size_t hi = selection_max();
-            ti_clipboard_set(text().substr(lo, hi - lo));
+            write_clipboard_text(text().substr(lo, hi - lo));
             return true;
         }
         case 'X':
         case 'x': {
             if (!has_selection()) return false;
+            if (password_) return true;
             const std::size_t lo = selection_min();
             const std::size_t hi = selection_max();
-            ti_clipboard_set(text().substr(lo, hi - lo));
+            write_clipboard_text(text().substr(lo, hi - lo));
             delete_selection();
             return true;
         }
@@ -899,7 +944,7 @@ void TextInput::paint(PaintContext& context) const {
     // visible_text_top = field.y + kTextTopPad (=12px)，在矮输入框（如 SearchInput
     // 36px 高）里文字会"贴底"。单行场景没有 cursor 跨行需求，居中视觉更对。
     // 多行保持顶对齐（cursor / selection 的 line_offset 算法依赖顶 anchor）。
-    const float visible_text_top = (line_count == 1)
+    const float visible_text_top = (!multiline_ && line_count == 1)
         ? field.y + (field.height - kTextLineH) * 0.5F
         : field.y + kTextTopPad;
     // v1.9 修视觉错位 (2026-04-29): text_rect.height 用 render_lines_count * kTextLineH
@@ -1065,7 +1110,7 @@ void TextInput::paint(PaintContext& context) const {
         context.stroke_rounded_rect(menu, c.border, 8.0F, 1.0F);
         // 3 列文字 (有选区才高亮"复制"/"剪切", 否则灰)
         const float col_w = menu.width / 3.0F;
-        const bool can_clip = has_selection();
+        const bool can_clip = has_selection() && !password_;
         const Color disabled = c.text_disabled;
         const Color enabled_c = c.text_primary;
         context.draw_text(

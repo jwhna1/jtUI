@@ -65,7 +65,7 @@ using ShortcutId = std::size_t;
 
 class Application {
 public:
-    Application() = default;
+    Application();
     ~Application();
 
     Application(const Application&) = delete;
@@ -76,6 +76,8 @@ public:
     Window& create_window(WindowOptions options = {});
     [[nodiscard]] const std::vector<std::unique_ptr<Window>>& windows() const noexcept;
     int run();
+
+    [[nodiscard]] static Application* instance() noexcept;
 
     // 注册 / 移除 / 匹配快捷键。register_shortcut 返回 id 用于后续 remove。
     // try_invoke_shortcut 由平台层在 WM_KEYDOWN 调用,匹配则触发 callback 返回 true。
@@ -140,6 +142,9 @@ public:
     // 返回 0。仅 UI thread 调用 (内部 thread_local DWriteFactory)。
     [[nodiscard]] static float measure_text_width(const std::string& utf8,
                                                     float font_size, bool bold);
+    [[nodiscard]] static float measure_text_width(const std::string& utf8,
+                                                  const std::string& font_family,
+                                                  float font_size, bool bold);
 
     // v1.22 (2026-05-04): 文件拖放回调。
     //

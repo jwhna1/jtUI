@@ -1,8 +1,11 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hui/foundation/geometry.hpp"
@@ -17,6 +20,7 @@ struct WindowOptions {
     SizeF size {1280.0F, 720.0F};
     bool resizable {true};
     bool frameless {false};
+    bool center_on_screen {true};
 };
 
 class Window {
@@ -31,6 +35,8 @@ public:
     void set_title(std::string title);
     void set_visible(bool visible) noexcept;
     void set_content(std::unique_ptr<Widget> root);
+    void set_focused_widget(Widget* widget) noexcept;
+    void reset_pointer_state(bool safe_to_deref) noexcept;
 
     // v1.20.2 (2026-05-14): 把已经从 content_ 里换出来的旧树真正析构。
     // set_content 不再立刻 delete 旧树（避免事件回调中"自杀"——例如 sidebar
@@ -52,6 +58,20 @@ public:
     // 按新窗口大小排版。Linux 没 GUI loop,这个 signal 不会触发。
     [[nodiscard]] Signal<SizeF>& on_resized() noexcept { return resized_; }
 
+    void set_close_handler(std::function<bool()> handler) noexcept {
+        close_handler_ = std::move(handler);
+    }
+    [[nodiscard]] const std::function<bool()>& close_handler() const noexcept {
+        return close_handler_;
+    }
+    void confirm_close() noexcept {
+        force_close_.store(true, std::memory_order_relaxed);
+    }
+    [[nodiscard]] bool consume_force_close() noexcept {
+        return force_close_.exchange(false, std::memory_order_relaxed);
+    }
+    void request_close() noexcept;
+
 private:
     friend class Application;
     friend struct WindowRuntimeAccess;
@@ -64,6 +84,7 @@ private:
     std::vector<std::unique_ptr<Widget>> pending_destroy_ {};
     bool visible_ {true};
     void* native_handle_ {nullptr};
+    void* shadow_handle_ {nullptr};
     void* back_buffer_dc_ {nullptr};
     void* back_buffer_bitmap_ {nullptr};
     void* back_buffer_old_bitmap_ {nullptr};
@@ -82,6 +103,8 @@ private:
     // QueryPerformanceCounter 上次 tick 时间戳，用来算真实 delta（替代硬编码 1/60）
     std::int64_t last_tick_qpc_ {0};
     Signal<SizeF> resized_ {};
+    std::function<bool()> close_handler_ {};
+    std::atomic<bool> force_close_ {false};
 };
 
 }  // namespace hui

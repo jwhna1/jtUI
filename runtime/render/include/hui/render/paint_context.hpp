@@ -70,6 +70,7 @@ struct DrawCommand {
     float corner_radius {0.0F};
     float font_size {14.0F};
     bool bold {false};
+    bool clip {true};
     PointF end_point {};
     TextAlignment text_alignment {TextAlignment::Leading};
     // DrawTexture 命令携带的像素数据。shared_ptr<vector> 共享，复制命令廉价。
@@ -208,7 +209,8 @@ public:
         Color color,
         TextAlignment alignment = TextAlignment::Leading,
         float font_size = 14.0F,
-        bool bold = false) {
+        bool bold = false,
+        bool clip = true) {
         DrawCommand c{};
         c.kind = DrawCommandKind::Text;
         c.bounds = bounds;
@@ -216,6 +218,29 @@ public:
         c.text = std::move(text);
         c.font_size = font_size;
         c.bold = bold;
+        c.clip = clip;
+        c.text_alignment = alignment;
+        commands_.push_back(std::move(c));
+    }
+
+    void draw_text(
+        RectF bounds,
+        std::string text,
+        Color color,
+        TextAlignment alignment,
+        float font_size,
+        bool bold,
+        std::string font_family,
+        bool clip = true) {
+        DrawCommand c{};
+        c.kind = DrawCommandKind::Text;
+        c.bounds = bounds;
+        c.color = color;
+        c.text = std::move(text);
+        c.font_family = std::move(font_family);
+        c.font_size = font_size;
+        c.bold = bold;
+        c.clip = clip;
         c.text_alignment = alignment;
         commands_.push_back(std::move(c));
     }
@@ -228,17 +253,10 @@ public:
         Color color,
         TextAlignment alignment = TextAlignment::Leading,
         float font_size = 14.0F,
-        bool bold = false) {
-        DrawCommand c{};
-        c.kind = DrawCommandKind::Text;
-        c.bounds = bounds;
-        c.color = color;
-        c.text = std::move(text);
-        c.font_family = std::move(font_family);
-        c.font_size = font_size;
-        c.bold = bold;
-        c.text_alignment = alignment;
-        commands_.push_back(std::move(c));
+        bool bold = false,
+        bool clip = true) {
+        draw_text(bounds, std::move(text), color, alignment, font_size, bold,
+                  std::move(font_family), clip);
     }
 
     // 渲染纹理。直接传 PixelBuffer，replay 端用它构造 Gdiplus::Bitmap 并 DrawImage。

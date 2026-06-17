@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <utility>
 
 #include "hui/object/widget.hpp"
 
@@ -424,6 +425,25 @@ bool EventDispatcher::dispatch_text_input(EventState& state, char32_t code_point
 
     std::vector<Widget*> path;
     build_focus_path(state.focused, path);
+    return dispatch_event_along_path(path, event);
+}
+
+bool EventDispatcher::dispatch_drop_files(Widget* root, PointF point,
+                                          std::vector<std::string> paths_utf8) {
+    if (root == nullptr || paths_utf8.empty()) {
+        return false;
+    }
+
+    std::vector<Widget*> path;
+    build_path(*root, point, path);
+    if (path.empty()) {
+        return false;
+    }
+
+    DropFilesEvent drop{};
+    drop.position = point;
+    drop.paths_utf8 = std::move(paths_utf8);
+    Event event = drop;
     return dispatch_event_along_path(path, event);
 }
 

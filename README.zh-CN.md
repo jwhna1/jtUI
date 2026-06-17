@@ -12,7 +12,7 @@
 [![CMake](https://img.shields.io/badge/CMake-3.25%2B-064F8C.svg?style=flat-square&logo=cmake&logoColor=white)](https://cmake.org)
 [![Build: MSVC | MinGW | Clang](https://img.shields.io/badge/Build-MSVC%20%7C%20MinGW%20%7C%20Clang-success.svg?style=flat-square)](#构建)
 [![Status: pre-release](https://img.shields.io/badge/Status-pre--release-FB923C.svg?style=flat-square)](#项目状态)
-[![Version: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-1F2937.svg?style=flat-square)](#)
+[![Version: v1.0.2](https://img.shields.io/badge/Release-v1.0.2-1F2937.svg?style=flat-square)](#)
 
 [官网](https://jtai.cc) · [English](README.md) · [快速上手](docs/getting-started.zh-CN.md) · [API 参考](docs/api-reference.zh-CN.md) · [架构说明](docs/architecture.zh-CN.md) · [平台移植](platform/PORTING.md)
 
@@ -345,7 +345,7 @@ jtUI 正在朝 `1.0` 推进。当前状态：
 
 ## Credits
 
-- **jtai 团队**，由曾能混&唐先森(https://jtai.cc) (`jwhna1@gmail.com&tang@lhht.cc`)主导。项目 2025 年 3 月启动，目标是把 Vue 般的开发体感带到原生 C++ 桌面开发。
+- **jtai 团队**，由曾能混（`jwhna1@gmail.com`）主导。项目 2025 年 3 月启动，目标是把 Vue 般的开发体感带到原生 C++ 桌面开发。
 - **图标**：[`@vscode/codicons`](https://github.com/microsoft/vscode-codicons)（MIT）—— 649 个命名 glyph 内嵌到二进制，通过 `IDWriteFactory5` 自定义字体集合加载。
 
 ## 贡献

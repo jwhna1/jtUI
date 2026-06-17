@@ -16,6 +16,10 @@ public:
         return frame_;
     }
 
+    [[nodiscard]] virtual RectF effective_paint_bounds() const noexcept {
+        return frame_;
+    }
+
     void set_frame(RectF frame) noexcept {
         if (frame_.x == frame.x && frame_.y == frame.y && frame_.width == frame.width &&
             frame_.height == frame.height) {

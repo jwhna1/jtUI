@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <variant>
+#include <vector>
 
 #include "hui/foundation/geometry.hpp"
 
@@ -34,6 +36,7 @@ enum class EventKind : std::uint8_t {
     TextInput,
     FocusIn,
     FocusOut,
+    DropFiles,
 };
 
 enum class MouseButton : std::uint8_t {
@@ -90,7 +93,14 @@ struct FocusEvent : EventBase {
     EventKind kind{EventKind::FocusIn};
 };
 
-using Event = std::variant<MouseEvent, KeyEvent, TextInputEvent, FocusEvent>;
+struct DropFilesEvent : EventBase {
+    EventKind kind{EventKind::DropFiles};
+    PointF position{};
+    std::vector<std::string> paths_utf8{};
+};
+
+using Event = std::variant<MouseEvent, KeyEvent, TextInputEvent, FocusEvent,
+                           DropFilesEvent>;
 
 // 任何 Event 子类型 → 公共 EventBase 引用。dispatch 阶段读写 phase/handled 用。
 [[nodiscard]] inline EventBase& event_base(Event& ev) noexcept {

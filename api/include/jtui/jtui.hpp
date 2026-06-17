@@ -72,10 +72,13 @@
 #include "hui/widgets/common/text_input.hpp"
 #include "hui/widgets/common/toolbar.hpp"
 #include "hui/widgets/common/tooltip.hpp"
-#include "hui/widgets/media/audio_player.hpp"
+#include "hui/media/audio_engine.hpp"
 #include "hui/widgets/media/level_meter.hpp"
+#include "hui/widgets/media/lufs_meter.hpp"
 #include "hui/widgets/media/realtime_canvas.hpp"
+#include "hui/widgets/media/spectrum_view.hpp"
 #include "hui/widgets/media/timeline.hpp"
+#include "hui/widgets/media/transport_bar.hpp"
 #include "hui/widgets/media/video_player.hpp"
 #include "hui/widgets/media/video_view.hpp"
 #include "hui/widgets/media/waveform_view.hpp"
@@ -128,6 +131,7 @@ using hui::KeyEvent;
 using hui::MouseButton;
 using hui::MouseEvent;
 using hui::TextInputEvent;
+using hui::DropFilesEvent;
 using hui::event_base;
 
 // 对象模型
@@ -223,10 +227,13 @@ using hui::ToolbarOrientation;
 using hui::Tooltip;
 
 // media widgets
-using hui::AudioPlayer;
+using hui::AudioEngine;
 using hui::LevelMeter;
+using hui::LUFSMeter;
 using hui::RealtimeCanvas;
+using hui::SpectrumView;
 using hui::Timeline;
+using hui::TransportBar;
 using hui::VideoPlayer;
 using hui::VideoView;
 using hui::WaveformView;

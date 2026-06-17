@@ -23,6 +23,9 @@ enum class TextInputState {
 
 class TextInput : public Widget {
   public:
+    using ClipboardWriter = std::function<void(const std::string&)>;
+    using RightClickHandler = std::function<void(TextInput&, PointF)>;
+
     TextInput() = default;
 
     explicit TextInput(std::string placeholder) : placeholder_(std::move(placeholder)) {}
@@ -64,12 +67,15 @@ class TextInput : public Widget {
 
     // 密码态：字符显示为 '•'。
     void set_password(bool password) noexcept;
+    [[nodiscard]] bool password() const noexcept { return password_; }
 
     // v1.13 (2026-04-29): 无边框模式 — 不画 widget 自身的 fill / stroke 背板。
     // 业务场景: ChatPage 输入复合卡片 (CardSurface 已提供整体边框 + 圆角), 让
     // TextInput 透明嵌入, 视觉上整个卡片是一个整体, 焦点用 cursor 闪烁表达。
     // 不影响文字 / 选区 / cursor / 滚动条渲染。
     void set_borderless(bool borderless) noexcept;
+
+    void set_multiline(bool multiline) noexcept { multiline_ = multiline; }
 
     // v1.15 (2026-05-03): 回车键提交回调。设置后, 单击 Enter (无 shift / ctrl)
     // 会调 cb 而不是插入换行 — 用于"按 Enter 提交表单"这种场景 (登录页 /
@@ -111,6 +117,11 @@ class TextInput : public Widget {
     // 仅移 cursor_pos_，从而扩展或收缩选区。false（普通方向键）让 anchor 跟着走，
     // 选区被清空。
     void set_cursor_pos(std::size_t pos, bool extend_selection = false) noexcept;
+    [[nodiscard]] std::string selected_text() const;
+    void insert_bytes_at_cursor(const std::string& utf8);
+
+    static void set_clipboard_writer(ClipboardWriter writer);
+    static void set_right_click_handler(RightClickHandler handler);
 
     bool on_text_input(char value) override;
 
@@ -149,6 +160,7 @@ class TextInput : public Widget {
     TextInputState state_{TextInputState::Default};
     bool password_{false};
     bool borderless_{false};
+    bool multiline_{false};
 
     // v1.15 (2026-05-03): Enter 提交回调, 见 set_on_submit。空 std::function 视作
     // "未设置", handle_key_down 内 Enter 会 return false 让事件继续上抛。
